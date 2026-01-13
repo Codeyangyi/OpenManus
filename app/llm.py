@@ -698,11 +698,119 @@ class LLM:
 
             input_tokens += tools_tokens
 
-            # Check if token limits are exceeded
+            # Get model's context window limit (default to 8192 for older models)
+            # Most modern models support 128k, but we'll be conservative
+            model_context_limit =  262144    # Default for gpt-4, gpt-3.5-turbo
+            if "gpt-4o" in self.model.lower() or "gpt-4-turbo" in self.model.lower() or "gpt-4-turbo-preview" in self.model.lower():
+                model_context_limit = 128000
+            elif "gpt-4" in self.model.lower() and "32k" in self.model.lower():
+                model_context_limit = 32768
+            elif "gpt-4" in self.model.lower():
+                model_context_limit = 8192
+            elif "gpt-3.5" in self.model.lower() and "16k" in self.model.lower():
+                model_context_limit = 16385
+            elif "gpt-3.5" in self.model.lower():
+                model_context_limit = 4096
+
+            # Reserve tokens for response (max_tokens) and safety margin
+            # Use a more conservative safety margin based on model context size
+            safety_margin = min(1000, model_context_limit * 0.1)  # 10% or max 1000 tokens
+            reserved_tokens = self.max_tokens + int(safety_margin)
+            available_tokens = model_context_limit - reserved_tokens - tools_tokens
+
+            # Calculate system message count (needed for truncation logic)
+            system_count = len(system_msgs) if system_msgs else 0
+
+            # Only truncate if we actually exceed the limit and available_tokens is positive
+            # If available_tokens is negative, the model context limit is too small for the tools
+            # In that case, we'll let the API handle it (it will return an error we can catch)
+            if available_tokens > 0 and input_tokens > available_tokens * 0.8 and len(messages) > 2:
+                logger.warning(
+                    f"⚠️ Token limit approaching ({input_tokens}/{available_tokens}), truncating message history"
+                )
+
+                # Strategy: Aggressively truncate to ensure we stay within limits
+                # Start with fewer messages and work our way down if needed
+                max_attempts = 5
+                for attempt in range(max_attempts):
+                    # Calculate how many messages we can keep
+                    # Start with system + 4 messages, then reduce if needed
+                    keep_count = system_count + max(2, 6 - attempt * 2)
+
+                    if len(messages) <= keep_count:
+                        break
+
+                    truncated = messages[:system_count] + messages[-keep_count+system_count:]
+                    new_input_tokens = self.count_message_tokens(truncated) + tools_tokens
+
+                    # If we're within 95% of available tokens, that's good enough
+                    if new_input_tokens <= available_tokens * 0.95:
+                        messages = truncated
+                        input_tokens = new_input_tokens
+                        logger.info(f"✅ Truncated to {len(messages)} messages (attempt {attempt+1}), tokens: {input_tokens}")
+                        break
+                    elif attempt == max_attempts - 1:
+                        # Last attempt: use what we have
+                        messages = truncated
+                        input_tokens = new_input_tokens
+                        logger.warning(f"⚠️ Final truncation (attempt {attempt+1}): {len(messages)} messages, tokens: {input_tokens}")
+
+                # Now verify and fix tool call pairs: remove orphaned tool messages
+                # (tool responses without corresponding assistant tool_calls)
+                tool_call_ids_present = set()
+
+                # First pass: collect all tool_call IDs from assistant messages
+                for msg in messages:
+                    msg_dict = msg if isinstance(msg, dict) else (msg.to_dict() if hasattr(msg, 'to_dict') else {})
+                    if msg_dict.get("role") == "assistant" and msg_dict.get("tool_calls"):
+                        for tc in msg_dict.get("tool_calls", []):
+                            tc_id = tc.get("id") if isinstance(tc, dict) else (tc.id if hasattr(tc, 'id') else None)
+                            if tc_id:
+                                tool_call_ids_present.add(tc_id)
+
+                # Second pass: remove tool messages without corresponding tool_calls
+                cleaned_messages = []
+                for msg in messages:
+                    msg_dict = msg if isinstance(msg, dict) else (msg.to_dict() if hasattr(msg, 'to_dict') else {})
+                    if msg_dict.get("role") == "tool":
+                        tool_call_id = msg_dict.get("tool_call_id")
+                        if tool_call_id and tool_call_id not in tool_call_ids_present:
+                            logger.warning(f"⚠️ Removing orphaned tool message (tool_call_id: {tool_call_id})")
+                            continue
+                    cleaned_messages.append(msg)
+
+                messages = cleaned_messages
+                input_tokens = self.count_message_tokens(messages) + tools_tokens
+
+                # Final check: if still over limit, be even more aggressive
+                if input_tokens > available_tokens and len(messages) > system_count + 1:
+                    # Keep only system + last user message
+                    messages = messages[:system_count] + messages[-1:]
+                    input_tokens = self.count_message_tokens(messages) + tools_tokens
+                    logger.warning(f"⚠️ Aggressive truncation: keeping only system + last message, tokens: {input_tokens}")
+
+                logger.info(f"✅ Final message count: {len(messages)}, tokens: {input_tokens}/{available_tokens}")
+
+            # Final check: if still over model context limit after truncation, raise error
+            # But first, try one more aggressive truncation if we're close
+            if input_tokens > model_context_limit and len(messages) > system_count + 1:
+                # Emergency truncation: keep only system + last message
+                logger.error(f"🚨 Emergency truncation needed: {input_tokens} > {model_context_limit}")
+                messages = messages[:system_count] + messages[-1:]
+                input_tokens = self.count_message_tokens(messages) + tools_tokens
+                logger.warning(f"⚠️ Emergency truncation result: {len(messages)} messages, tokens: {input_tokens}")
+
+            # Check if token limits are exceeded (after truncation)
             if not self.check_token_limit(input_tokens):
                 error_message = self.get_limit_error_message(input_tokens)
                 # Raise a special exception that won't be retried
                 raise TokenLimitExceeded(error_message)
+
+            # Also check against model context limit directly
+            if input_tokens > model_context_limit:
+                error_msg = f"Request exceeds model context limit: {input_tokens} > {model_context_limit} (after truncation)"
+                logger.error(f"🚨 {error_msg}")
+                raise TokenLimitExceeded(error_msg)
 
             # Validate tools if provided
             if tools:

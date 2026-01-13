@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OpenManus - AI智能体助手</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- 左侧边栏 -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <div class="app-logo">
+                    <span class="logo-icon">📝</span>
+                    <span class="logo-text">openmanus</span>
+                </div>
+            </div>
+
+            <nav class="sidebar-nav">
+                <div class="nav-item active" id="newTaskBtn">
+                    <span class="nav-icon">✏️</span>
+                    <span class="nav-text">新建任务</span>
+                </div>
+                <div class="nav-item" id="projectsBtn">
+                    <span class="nav-icon">📁</span>
+                    <span class="nav-text">项目</span>
+                </div>
+                <div class="nav-item" id="templatesBtn">
+                    <span class="nav-icon">📋</span>
+                    <span class="nav-text">模板</span>
+                </div>
+                <div class="nav-item">
+                    <span class="nav-icon">🔍</span>
+                    <span class="nav-text">搜索</span>
+                </div>
+            </nav>
+
+            <div class="sidebar-section">
+                <div class="section-header">
+                    <span class="section-title">项目</span>
+                    <button class="add-btn" id="newProjectBtn" title="新建项目">+</button>
+                </div>
+                <div class="project-list" id="projectList">
+                    <!-- 项目列表将通过JavaScript动态加载 -->
+                </div>
+            </div>
+
+            <!-- <div class="sidebar-section">
+                <div class="section-header">
+                    <span class="section-title">所有任务</span>
+                    <span class="dropdown-icon">▼</span>
+                </div>
+                <div class="task-list" id="taskList"> -->
+            <!-- 任务项将通过JavaScript动态加载 -->
+            <!-- </div>
+            </div> -->
+
+            <div class="sidebar-footer">
+                <div class="share-section">
+                    <span class="share-icon">🔗</span>
+                    <span class="share-text">与好友分享 OpenManus</span>
+                </div>
+                <div class="footer-icons">
+                    <button class="icon-btn" title="设置">⚙️</button>
+                    <button class="icon-btn" title="帮助">💡</button>
+                    <button class="icon-btn" title="更多">▢</button>
+                    <button class="icon-btn" title="上传">⬆️</button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="main-content">
+            <!-- 顶部栏 -->
+            <header class="top-header">
+                <div class="header-left">
+                    <span class="version-text">OpenManus 1.0</span>
+                    <span class="dropdown-arrow">▼</span>
+                </div>
+                <div class="header-right">
+                    <!-- <button class="header-icon-btn" title="通知">🔔</button>
+                    <div class="points-display">
+                        <span class="star-icon">⭐</span>
+                        <span class="points-text">5,125</span>
+                    </div> -->
+                    <div class="user-avatar">
+                        <span>👤</span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- 内容区域 -->
+            <div class="content-area">
+                <!-- <div class="plan-buttons">
+                    <button class="plan-btn">免费计划</button>
+                    <button class="plan-btn primary">开始免费试用<button>
+                </div> -->
+
+                <div class="main-prompt">
+                    <h1 class="prompt-title">我能为你做什么?</h1>
+                </div>
+
+                <div class="input-container">
+                    <div class="input-wrapper">
+                        <!-- 文件预览区域 - 在输入框上方 -->
+                        <div class="file-preview-container" id="filePreviewContainer" style="display: none;">
+                            <div class="file-preview-list" id="filePreviewList">
+                                <!-- 文件预览项将在这里动态添加 -->
+                            </div>
+                        </div>
+                        <div class="input-wrapper-inner">
+                            <div class="attach-btn-wrapper">
+                                <button class="input-icon-btn" id="attachBtn">+</button>
+                                <div class="attach-dropdown" id="attachDropdown" style="display: none;">
+                                    <div class="attach-menu-item" id="attachFileItem">
+                                        <span class="attach-menu-icon">📃</span>
+                                        <span class="attach-menu-text">从本地文件添加</span>
+                                    </div>
+                                    <div class="attach-menu-item" id="attachMoreItem">
+                                        <span class="attach-menu-icon">▦</span>
+                                        <span class="attach-menu-text">更多</span>
+                                        <span class="attach-menu-arrow">→</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <input type="file" id="fileInput" style="display: none;" multiple>
+                            <button class="input-icon-btn">M</button>
+                            <input type="text" id="messageInput" class="message-input" placeholder="分配一个任务或提问任何问题"
+                                onkeydown="if(event.key==='Enter' && !event.shiftKey) { event.preventDefault(); if(window.app) window.app.sendMessage(); }" />
+                            <!-- <button class="input-icon-btn" id="voiceBtn">🎤</button> -->
+                            <button class="input-icon-btn send-btn" id="sendBtn" type="button"
+                                onclick="if(window.app) { event.preventDefault(); window.app.sendMessage(); return false; }">↑</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="quick-actions">
+                    <!-- <button class="quick-action-btn" data-action="slides">
+                        <span class="action-icon">📊</span>
+                        <span class="action-text">制作幻灯片</span>
+                    </button>
+                    <button class="quick-action-btn" data-action="website">
+                        <span class="action-icon">🌐</span>
+                        <span class="action-text">创建网站</span>
+                    </button>
+                    <button class="quick-action-btn" data-action="app">
+                        <span class="action-icon">📱</span>
+                        <span class="action-text">开发应用</span>
+                    </button>
+                    <button class="quick-action-btn" data-action="design">
+                        <span class="action-icon">🎨</span>
+                        <span class="action-text">设计</span>
+                    </button>
+                    <button class="quick-action-btn" data-action="more">
+                        <span class="action-text">更多</span>
+                    </button> -->
+                </div>
+
+                <!-- 聊天消息区域 -->
+                <div class="chat-messages" id="chatMessages">
+                    <!-- 消息将在这里显示 -->
+                </div>
+
+                <!-- 推广卡片 -->
+                <div class="promo-card" id="promoCard">
+                    <div class="promo-content">
+                        <h3 class="promo-title">使用 OpenManus 创建幻灯片</h3>
+                        <p class="promo-description">即时设计专业级别的幻灯片,具有卓越的布局和图像。</p>
+                    </div>
+                    <div class="promo-image">
+                        <span class="promo-icon">📊</span>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- 文件列表对话框 -->
+    <div class="file-dialog-overlay" id="fileDialogOverlay">
+        <div class="file-dialog">
+            <div class="file-dialog-header">
+                <h2 class="file-dialog-title">此任务中的所有文件</h2>
+                <div class="file-dialog-actions">
+                    <button class="file-dialog-action-btn" id="downloadAllBtn" title="下载全部">⬇️</button>
+                    <button class="file-dialog-close-btn" id="fileDialogClose">✕</button>
+                </div>
+            </div>
+            <div class="file-dialog-tabs">
+                <button class="file-tab active" data-tab="all">全部</button>
+                <button class="file-tab" data-tab="documents">文档</button>
+                <button class="file-tab" data-tab="images">图片</button>
+                <button class="file-tab" data-tab="code">代码文件</button>
+                <button class="file-tab" data-tab="links">链接</button>
+            </div>
+            <div class="file-dialog-content" id="fileDialogContent">
+                <!-- 文件列表将在这里动态加载 -->
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+
+</html>

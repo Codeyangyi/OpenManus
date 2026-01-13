@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import Any, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Role(str, Enum):
@@ -61,6 +61,17 @@ class Message(BaseModel):
     tool_call_id: Optional[str] = Field(default=None)
     base64_image: Optional[str] = Field(default=None)
 
+    @field_validator('role', mode='before')
+    @classmethod
+    def validate_role(cls, v):
+        """Convert Role enum to string value"""
+        if isinstance(v, Role):
+            return v.value
+        return v
+
+    class Config:
+        use_enum_values = True
+
     def __add__(self, other) -> List["Message"]:
         """支持 Message + list 或 Message + Message 的操作"""
         if isinstance(other, list):
@@ -83,7 +94,9 @@ class Message(BaseModel):
 
     def to_dict(self) -> dict:
         """Convert message to dictionary format"""
-        message = {"role": self.role}
+        # Ensure role is a string value, not an enum object
+        role_value = self.role.value if isinstance(self.role, Role) else str(self.role)
+        message = {"role": role_value}
         if self.content is not None:
             message["content"] = self.content
         if self.tool_calls is not None:

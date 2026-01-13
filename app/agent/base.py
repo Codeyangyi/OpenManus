@@ -8,6 +8,7 @@ from app.llm import LLM
 from app.logger import logger
 from app.sandbox.client import SANDBOX_CLIENT
 from app.schema import ROLE_TYPE, AgentState, Memory, Message
+from app.agent.callback import AgentCallback
 
 
 class BaseAgent(BaseModel, ABC):
@@ -41,6 +42,9 @@ class BaseAgent(BaseModel, ABC):
     current_step: int = Field(default=0, description="Current step in execution")
 
     duplicate_threshold: int = 2
+
+    # Callback for progress updates
+    callback: Optional[AgentCallback] = Field(default=None, description="Callback for execution progress")
 
     class Config:
         arbitrary_types_allowed = True
@@ -138,20 +142,107 @@ class BaseAgent(BaseModel, ABC):
             ):
                 self.current_step += 1
                 logger.info(f"Executing step {self.current_step}/{self.max_steps}")
+
+                # Notify callback of step start
+                if self.callback:
+                    await self.callback.on_step_start(
+                        step=self.current_step,
+                        max_steps=self.max_steps,
+                        description=f"执行步骤 {self.current_step}/{self.max_steps}"
+                    )
+
                 step_result = await self.step()
 
                 # Check for stuck state
                 if self.is_stuck():
                     self.handle_stuck_state()
 
-                results.append(f"Step {self.current_step}: {step_result}")
+                # Notify callback of step completion
+                if self.callback:
+                    await self.callback.on_step_complete(
+                        step=self.current_step,
+                        result=step_result[:200] if len(step_result) > 200 else step_result
+                    )
+
+                # 对于 PPT 生成任务，过滤掉步骤信息
+                # 检查是否包含 PPT 相关的工具调用
+                is_ppt_task = any(
+                    "ppt" in result.lower() or "PPT" in result
+                    for result in results
+                ) or any(
+                    msg.tool_calls and any(
+                        tc.function.name in ["ppt_auto_generator", "ppt_generator"]
+                        for tc in msg.tool_calls
+                    )
+                    for msg in self.memory.messages[-5:]
+                    if hasattr(msg, 'tool_calls') and msg.tool_calls
+                )
+
+                if is_ppt_task:
+                    # 对于 PPT 任务，只保留最终结果，不添加步骤前缀
+                    # 过滤掉步骤信息和 Observed output
+                    cleaned_result = step_result
+                    lines = step_result.split('\n')
+                    cleaned_lines = []
+                    for line in lines:
+                        if any(skip in line for skip in [
+                            "Step ", "步骤", "Observed output", "cmd `", "executed"
+                        ]):
+                            if not any(important in line for important in [
+                                "Error", "错误", "完成", "成功", "saved", "保存", "文件"
+                            ]):
+                                continue
+                        cleaned_lines.append(line)
+
+                    if cleaned_lines:
+                        cleaned_result = '\n'.join(cleaned_lines).strip()
+
+                    # 只添加有意义的最终结果
+                    if cleaned_result and cleaned_result != step_result:
+                        results.append(cleaned_result)
+                    elif cleaned_result:
+                        results.append(cleaned_result)
+                else:
+                    results.append(f"Step {self.current_step}: {step_result}")
 
             if self.current_step >= self.max_steps:
                 self.current_step = 0
                 self.state = AgentState.IDLE
                 results.append(f"Terminated: Reached max steps ({self.max_steps})")
         await SANDBOX_CLIENT.cleanup()
-        return "\n".join(results) if results else "No steps executed"
+
+        # 最终过滤结果，移除所有步骤信息和 Observed output 前缀
+        final_results = []
+        for result in results:
+            # 移除 "Step X: " 前缀
+            if result.startswith("Step ") and ": " in result:
+                result = result.split(": ", 1)[1]
+
+            # 移除包含 "Observed output" 的行
+            lines = result.split('\n')
+            cleaned_lines = []
+            for line in lines:
+                # 跳过包含步骤信息或 Observed output 的行
+                if any(skip in line for skip in [
+                    "Step ", "步骤", "Observed output", "cmd `", "executed"
+                ]):
+                    # 但如果这行包含重要信息，保留它
+                    if any(important in line for important in [
+                        "Error", "错误", "完成", "成功", "saved", "保存", "文件", "PPT"
+                    ]):
+                        # 移除前缀，只保留重要内容
+                        for skip in ["Step ", "Observed output of cmd `", "` executed:", "步骤"]:
+                            line = line.replace(skip, "")
+                        cleaned_lines.append(line.strip())
+                    continue
+                cleaned_lines.append(line)
+
+            if cleaned_lines:
+                cleaned_result = '\n'.join(cleaned_lines).strip()
+                if cleaned_result:
+                    final_results.append(cleaned_result)
+
+        return "\n".join(final_results) if final_results else "No steps executed"
 
     @abstractmethod
     async def step(self) -> str:

@@ -32,5 +32,6 @@ class NormalPythonExecute(PythonExecute):
         "required": ["code"],
     }
 
-    async def execute(self, code: str, code_type: str | None = None, timeout=5):
+    async def execute(self, code: str, code_type: str | None = None, timeout=120):
+        # 数据分析任务通常需要更长时间，默认120秒
         return await super().execute(code, timeout)

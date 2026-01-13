@@ -116,17 +116,32 @@ class SandboxFilesTool(SandboxToolsBase):
 
                 try:
                     full_path = f"{self.workspace_path}/{rel_path}"
-                    content = self.sandbox.fs.download_file(full_path).decode()
+                    raw_content = self.sandbox.fs.download_file(full_path)
+                    try:
+                        content = raw_content.decode('utf-8')
+                    except UnicodeDecodeError:
+                        # Try common encodings if UTF-8 fails
+                        encodings = ['gbk', 'gb2312', 'gb18030', 'latin-1', 'cp1252']
+                        content = None
+                        for enc in encodings:
+                            try:
+                                content = raw_content.decode(enc)
+                                break
+                            except UnicodeDecodeError:
+                                continue
+                        if content is None:
+                            # If all encodings fail, use replace to avoid crashing
+                            content = raw_content.decode('utf-8', errors='replace')
                     files_state[rel_path] = {
                         "content": content,
                         "is_dir": file_info.is_dir,
                         "size": file_info.size,
                         "modified": file_info.mod_time,
                     }
-                except Exception as e:
-                    print(f"Error reading file {rel_path}: {e}")
                 except UnicodeDecodeError:
                     print(f"Skipping binary file: {rel_path}")
+                except Exception as e:
+                    print(f"Error reading file {rel_path}: {e}")
 
             return files_state
 
@@ -260,7 +275,22 @@ class SandboxFilesTool(SandboxToolsBase):
             if not self._file_exists(full_path):
                 return self.fail_response(f"File '{file_path}' does not exist")
 
-            content = self.sandbox.fs.download_file(full_path).decode()
+            raw_content = self.sandbox.fs.download_file(full_path)
+            try:
+                content = raw_content.decode('utf-8')
+            except UnicodeDecodeError:
+                # Try common encodings if UTF-8 fails
+                encodings = ['gbk', 'gb2312', 'gb18030', 'latin-1', 'cp1252']
+                content = None
+                for enc in encodings:
+                    try:
+                        content = raw_content.decode(enc)
+                        break
+                    except UnicodeDecodeError:
+                        continue
+                if content is None:
+                    # If all encodings fail, use replace to avoid crashing
+                    content = raw_content.decode('utf-8', errors='replace')
             old_str = old_str.expandtabs()
             new_str = new_str.expandtabs()
 

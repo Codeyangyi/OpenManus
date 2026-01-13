@@ -218,18 +218,45 @@ class StrReplaceEditor(BaseTool):
     @staticmethod
     async def _view_directory(path: PathLike, operator: FileOperator) -> CLIResult:
         """Display directory contents."""
-        find_cmd = f"find {path} -maxdepth 2 -not -path '*/\\.*'"
+        # For sandbox environment, we can safely use `find`
+        if isinstance(operator, SandboxFileOperator):
+            find_cmd = f"find {path} -maxdepth 2 -not -path '*/\\.*'"
+            returncode, stdout, stderr = await operator.run_command(find_cmd)
 
-        # Execute command using the operator
-        returncode, stdout, stderr = await operator.run_command(find_cmd)
+            if not stderr:
+                stdout = (
+                    f"Here's the files and directories up to 2 levels deep in {path}, "
+                    f"excluding hidden items:\n{stdout}\n"
+                )
+            return CLIResult(output=stdout, error=stderr)
 
-        if not stderr:
-            stdout = (
-                f"Here's the files and directories up to 2 levels deep in {path}, "
-                f"excluding hidden items:\n{stdout}\n"
-            )
+        # For local environment (e.g. Windows), avoid shell `find` and use Python APIs
+        root = Path(path)
+        if not root.is_dir():
+            raise ToolError(f"{path} is not a directory")
 
-        return CLIResult(output=stdout, error=stderr)
+        def is_hidden(p: Path) -> bool:
+            # Skip any path component starting with '.'
+            return any(part.startswith(".") for part in p.parts)
+
+        items: list[str] = []
+        max_depth = 2
+        for child in root.rglob("*"):
+            # Compute depth relative to root
+            rel = child.relative_to(root)
+            depth = len(rel.parts)
+            if depth > max_depth:
+                continue
+            if is_hidden(child):
+                continue
+            items.append(str(child))
+
+        items_str = "\n".join(items) if items else "(directory is empty or only has hidden items)"
+        stdout = (
+            f"Here's the files and directories up to 2 levels deep in {path}, "
+            f"excluding hidden items:\n{items_str}\n"
+        )
+        return CLIResult(output=stdout, error="")
 
     async def _view_file(
         self,

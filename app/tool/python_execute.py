@@ -1,8 +1,11 @@
 import multiprocessing
+import os
 import sys
 from io import StringIO
+from pathlib import Path
 from typing import Dict
 
+from app.config import config
 from app.tool.base import BaseTool
 
 
@@ -22,9 +25,21 @@ class PythonExecute(BaseTool):
         "required": ["code"],
     }
 
-    def _run_code(self, code: str, result_dict: dict, safe_globals: dict) -> None:
+    def _run_code(self, code: str, result_dict: dict, safe_globals: dict, workspace_path: str) -> None:
         original_stdout = sys.stdout
+        original_cwd = os.getcwd()
         try:
+            # 切换到workspace目录
+            workspace_dir = Path(workspace_path)
+            workspace_dir.mkdir(parents=True, exist_ok=True)
+            os.chdir(str(workspace_dir))
+
+            # 在safe_globals中添加workspace路径和常用模块
+            safe_globals['__file__'] = str(workspace_dir / 'script.py')
+            safe_globals['os'] = __import__('os')
+            safe_globals['sys'] = __import__('sys')
+            safe_globals['Path'] = Path
+
             output_buffer = StringIO()
             sys.stdout = output_buffer
             exec(code, safe_globals, safe_globals)
@@ -35,11 +50,12 @@ class PythonExecute(BaseTool):
             result_dict["success"] = False
         finally:
             sys.stdout = original_stdout
+            os.chdir(original_cwd)
 
     async def execute(
         self,
         code: str,
-        timeout: int = 5,
+        timeout: int = 60,  # 增加到60秒，足够生成Excel等文件
     ) -> Dict:
         """
         Executes the provided Python code with a timeout.
@@ -58,8 +74,12 @@ class PythonExecute(BaseTool):
                 safe_globals = {"__builtins__": __builtins__}
             else:
                 safe_globals = {"__builtins__": __builtins__.__dict__.copy()}
+
+            # 获取workspace路径
+            workspace_path = str(config.workspace_root)
+
             proc = multiprocessing.Process(
-                target=self._run_code, args=(code, result, safe_globals)
+                target=self._run_code, args=(code, result, safe_globals, workspace_path)
             )
             proc.start()
             proc.join(timeout)

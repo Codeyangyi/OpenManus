@@ -66,7 +66,8 @@ class SandboxToolsBase(BaseTool):
 
     class Config:
         arbitrary_types_allowed = True  # Allow non-pydantic types like ThreadManager
-        underscore_attrs_are_private = True
+        # Pydantic V2 移除了 underscore_attrs_are_private
+        # underscore_attrs_are_private = True  # 已移除，不再需要
 
     async def _ensure_sandbox(self) -> Sandbox:
         """Ensure we have a valid sandbox instance, retrieving it from the project if needed."""

@@ -39,6 +39,14 @@ temperature = 0.0                          # Controls randomness
 # max_tokens = 64000                                                 # Maximum number of tokens in the response
 # temperature = 0.0                                                  # Controls randomness
 
+# [llm] #智谱AI (Zhipu AI):
+# api_type = 'openai'                                                # Use 'openai' type for Zhipu AI
+# model = "glm-4"                                                    # Zhipu AI model identifier (glm-4, glm-4-flash, glm-3-turbo, etc.)
+# base_url = "https://open.bigmodel.cn/api/paas/v4"                  # Zhipu AI API endpoint
+# api_key = "YOUR_ZHIPU_API_KEY"                                     # Your Zhipu AI API key
+# max_tokens = 8192                                                  # Maximum number of tokens in the response
+# temperature = 0.0                                                  # Controls randomness
+
 # Optional configuration for specific LLM models
 [llm.vision]
 model = "claude-3-7-sonnet-20250219"       # The vision model to use

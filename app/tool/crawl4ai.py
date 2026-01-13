@@ -144,7 +144,19 @@ class Crawl4aiTool(BaseTool):
                         end_time = asyncio.get_event_loop().time()
                         execution_time = end_time - start_time
 
-                        if result.success:
+                        # Get status code to determine actual success
+                        status_code = getattr(result, "status_code", None)
+                        # Ensure status_code is an integer, default to 200 if None
+                        if status_code is None:
+                            status_code = 200
+                        else:
+                            try:
+                                status_code = int(status_code)
+                            except (ValueError, TypeError):
+                                status_code = 200
+                        is_http_success = 200 <= status_code < 400
+
+                        if result.success and is_http_success:
                             # Count words in markdown
                             word_count = 0
                             if hasattr(result, "markdown") and result.markdown:
@@ -167,7 +179,7 @@ class Crawl4aiTool(BaseTool):
                                 {
                                     "url": url,
                                     "success": True,
-                                    "status_code": getattr(result, "status_code", 200),
+                                    "status_code": status_code,
                                     "title": result.metadata.get("title")
                                     if result.metadata
                                     else None,
@@ -182,8 +194,31 @@ class Crawl4aiTool(BaseTool):
                             )
                             successful_count += 1
                             logger.info(
-                                f"✅ Successfully crawled {url} in {execution_time:.2f}s"
+                                f"✅ Successfully crawled {url} in {execution_time:.2f}s (HTTP {status_code})"
                             )
+
+                        elif result.success and not is_http_success:
+                            # HTTP error status codes (4xx, 5xx)
+                            error_msg = f"HTTP {status_code} error"
+                            content = None
+                            if hasattr(result, "markdown") and result.markdown:
+                                content = result.markdown.strip()
+
+                            results.append(
+                                {
+                                    "url": url,
+                                    "success": False,
+                                    "status_code": status_code,
+                                    "title": result.metadata.get("title")
+                                    if result.metadata
+                                    else None,
+                                    "markdown": content,
+                                    "error_message": error_msg,
+                                    "execution_time": execution_time,
+                                }
+                            )
+                            failed_count += 1
+                            logger.warning(f"❌ HTTP {status_code} error for {url}")
 
                         else:
                             results.append(
@@ -240,9 +275,25 @@ class Crawl4aiTool(BaseTool):
                             f"   ⏱️ Time: {result['execution_time']:.2f}s"
                         )
                 else:
-                    output_lines.append(f"   ❌ Status: Failed")
+                    status_code = result.get("status_code")
+                    if status_code:
+                        output_lines.append(f"   ❌ Status: Failed (HTTP {status_code})")
+                    else:
+                        output_lines.append(f"   ❌ Status: Failed")
+                    if result.get("title"):
+                        output_lines.append(f"   📄 Title: {result['title']}")
                     if result.get("error_message"):
                         output_lines.append(f"   🚫 Error: {result['error_message']}")
+                    if result.get("markdown"):
+                        # Show content preview if markdown exists
+                        content_preview = result["markdown"]
+                        if len(result["markdown"]) > 300:
+                            content_preview = result["markdown"][:300] + "..."
+                        output_lines.append(f"   📝 Content: {content_preview}")
+                    if result.get("execution_time"):
+                        output_lines.append(
+                            f"   ⏱️ Time: {result['execution_time']:.2f}s"
+                        )
 
                 output_lines.append("")
 

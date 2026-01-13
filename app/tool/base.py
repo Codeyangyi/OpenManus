@@ -98,7 +98,8 @@ class BaseTool(ABC, BaseModel):
 
     class Config:
         arbitrary_types_allowed = True
-        underscore_attrs_are_private = False
+        # Pydantic V2 移除了 underscore_attrs_are_private，使用 model_config 代替
+        # underscore_attrs_are_private = True  # 已移除，不再需要
 
     # def __init__(self, **data):
     #     """Initialize tool with model validation and schema registration."""

@@ -188,7 +188,18 @@ class DockerSandbox:
 
             # Read file content from tar stream
             content = await self._read_from_tar(tar_stream)
-            return content.decode("utf-8")
+            try:
+                return content.decode("utf-8")
+            except UnicodeDecodeError:
+                # Try common encodings if UTF-8 fails
+                encodings = ['gbk', 'gb2312', 'gb18030', 'latin-1', 'cp1252']
+                for enc in encodings:
+                    try:
+                        return content.decode(enc)
+                    except UnicodeDecodeError:
+                        continue
+                # If all encodings fail, use replace to avoid crashing
+                return content.decode('utf-8', errors='replace')
 
         except NotFound:
             raise FileNotFoundError(f"File not found: {path}")

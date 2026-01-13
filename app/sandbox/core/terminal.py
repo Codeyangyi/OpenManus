@@ -134,7 +134,14 @@ class DockerSession:
                     await asyncio.sleep(0.1)
                     continue
                 raise
-        return buffer.decode("utf-8")
+        try:
+            return buffer.decode("utf-8")
+        except UnicodeDecodeError:
+            import sys
+            try:
+                return buffer.decode(sys.getdefaultencoding(), errors='replace')
+            except Exception:
+                return buffer.decode('utf-8', errors='replace')
 
     async def execute(self, command: str, timeout: Optional[int] = None) -> str:
         """Executes a command and returns cleaned output.
@@ -198,7 +205,14 @@ class DockerSession:
                             continue
                         raise
 
-                output = b"\n".join(result_lines).decode("utf-8")
+                try:
+                    output = b"\n".join(result_lines).decode("utf-8")
+                except UnicodeDecodeError:
+                    import sys
+                    try:
+                        output = b"\n".join(result_lines).decode(sys.getdefaultencoding(), errors='replace')
+                    except Exception:
+                        output = b"\n".join(result_lines).decode('utf-8', errors='replace')
                 output = re.sub(r"\n\$ echo \$\$?.*$", "", output)
 
                 return output
@@ -311,7 +325,16 @@ class AsyncDockerizedTerminal:
         result = await asyncio.to_thread(
             self.container.exec_run, cmd, environment=self.env_vars
         )
-        return result.exit_code, result.output.decode("utf-8")
+        def safe_decode(data: bytes) -> str:
+            try:
+                return data.decode("utf-8")
+            except UnicodeDecodeError:
+                import sys
+                try:
+                    return data.decode(sys.getdefaultencoding(), errors='replace')
+                except Exception:
+                    return data.decode('utf-8', errors='replace')
+        return result.exit_code, safe_decode(result.output)
 
     async def run_command(self, cmd: str, timeout: Optional[int] = None) -> str:
         """Runs a command in the container with timeout.

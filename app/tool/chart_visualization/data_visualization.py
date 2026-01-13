@@ -253,8 +253,17 @@ Outputs:
         input_json = json.dumps(vmind_params, ensure_ascii=False).encode("utf-8")
         try:
             stdout, stderr = await process.communicate(input_json)
-            stdout_str = stdout.decode("utf-8")
-            stderr_str = stderr.decode("utf-8")
+            def safe_decode(data: bytes) -> str:
+                try:
+                    return data.decode("utf-8")
+                except UnicodeDecodeError:
+                    import sys
+                    try:
+                        return data.decode(sys.getdefaultencoding(), errors='replace')
+                    except Exception:
+                        return data.decode('utf-8', errors='replace')
+            stdout_str = safe_decode(stdout)
+            stderr_str = safe_decode(stderr)
             if process.returncode == 0:
                 return json.loads(stdout_str)
             else:

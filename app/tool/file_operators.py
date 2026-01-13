@@ -48,6 +48,18 @@ class LocalFileOperator(FileOperator):
         """Read content from a local file."""
         try:
             return Path(path).read_text(encoding=self.encoding)
+        except UnicodeDecodeError:
+            # Try common encodings if UTF-8 fails
+            encodings = ['gbk', 'gb2312', 'gb18030', 'latin-1', 'cp1252', 'iso-8859-1']
+            with open(path, 'rb') as f:
+                raw_data = f.read()
+                for enc in encodings:
+                    try:
+                        return raw_data.decode(enc)
+                    except UnicodeDecodeError:
+                        continue
+                # If all encodings fail, use replace to avoid crashing
+                return raw_data.decode('utf-8', errors='replace')
         except Exception as e:
             raise ToolError(f"Failed to read {path}: {str(e)}") from None
 
@@ -78,10 +90,21 @@ class LocalFileOperator(FileOperator):
             stdout, stderr = await asyncio.wait_for(
                 process.communicate(), timeout=timeout
             )
+            # Try UTF-8 first, fallback to system encoding or error handling
+            def safe_decode(data: bytes) -> str:
+                try:
+                    return data.decode('utf-8')
+                except UnicodeDecodeError:
+                    try:
+                        import sys
+                        return data.decode(sys.getdefaultencoding(), errors='replace')
+                    except Exception:
+                        return data.decode('utf-8', errors='replace')
+
             return (
                 process.returncode or 0,
-                stdout.decode(),
-                stderr.decode(),
+                safe_decode(stdout),
+                safe_decode(stderr),
             )
         except asyncio.TimeoutError as exc:
             try:

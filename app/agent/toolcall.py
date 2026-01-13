@@ -10,6 +10,7 @@ from app.logger import logger
 from app.prompt.toolcall import NEXT_STEP_PROMPT, SYSTEM_PROMPT
 from app.schema import TOOL_CHOICE_TYPE, AgentState, Message, ToolCall, ToolChoice
 from app.tool import CreateChatCompletion, Terminate, ToolCollection
+from app.agent.callback import AgentCallback
 
 
 TOOL_CALL_REQUIRED = "Tool calls required but none provided"
@@ -82,6 +83,11 @@ class ToolCallAgent(ReActAgent):
         logger.info(
             f"🛠️ {self.name} selected {len(tool_calls) if tool_calls else 0} tools to use"
         )
+
+        # Notify callback of thinking
+        if self.callback and content:
+            await self.callback.on_think(thoughts=content)
+
         if tool_calls:
             logger.info(
                 f"🧰 Tools being prepared: {[call.function.name for call in tool_calls]}"
@@ -142,6 +148,17 @@ class ToolCallAgent(ReActAgent):
             # Reset base64_image for each tool call
             self._current_base64_image = None
 
+            # Notify callback of tool call
+            if self.callback:
+                try:
+                    args = json.loads(command.function.arguments) if command.function.arguments else {}
+                except:
+                    args = {"raw": command.function.arguments[:100]}
+                await self.callback.on_tool_call(
+                    tool_name=command.function.name,
+                    arguments=args
+                )
+
             result = await self.execute_tool(command)
 
             if self.max_observe:
@@ -150,6 +167,34 @@ class ToolCallAgent(ReActAgent):
             logger.info(
                 f"🎯 Tool '{command.function.name}' completed its mission! Result: {result}"
             )
+
+            # Notify callback of tool result
+            # 对于 PPT 相关工具，使用过滤后的结果
+            display_result = result
+            if command.function.name in ["ppt_auto_generator", "ppt_generator", "str_replace_editor"]:
+                # 移除步骤信息和 Observed output 前缀
+                lines = result.split('\n')
+                cleaned_lines = []
+                for line in lines:
+                    # 跳过包含步骤信息或 Observed output 的行
+                    if any(skip in line for skip in [
+                        "Step ", "步骤", "Observed output", "cmd `", "executed"
+                    ]):
+                        # 但如果这行包含重要信息（错误、完成等），保留它
+                        if not any(important in line for important in [
+                            "Error", "错误", "完成", "成功", "saved", "保存", "文件"
+                        ]):
+                            continue
+                    cleaned_lines.append(line)
+
+                if cleaned_lines:
+                    display_result = '\n'.join(cleaned_lines).strip()
+
+            if self.callback:
+                await self.callback.on_tool_result(
+                    tool_name=command.function.name,
+                    result=display_result[:500] if len(display_result) > 500 else display_result
+                )
 
             # Add tool response to memory
             tool_msg = Message.tool_message(
@@ -173,8 +218,58 @@ class ToolCallAgent(ReActAgent):
             return f"Error: Unknown tool '{name}'"
 
         try:
-            # Parse arguments
-            args = json.loads(command.function.arguments or "{}")
+            # Parse arguments with improved error handling
+            arguments_str = command.function.arguments or "{}"
+            try:
+                args = json.loads(arguments_str)
+            except json.JSONDecodeError as e:
+                # Try to fix common JSON issues with code containing newlines
+                logger.warning(f"JSON parse error, attempting to fix: {e}")
+                import re
+
+                # If it's for python_execute and contains code, try to extract it
+                if name == "python_execute" and "code" in arguments_str.lower():
+                    # Try multiple patterns to extract code
+                    patterns = [
+                        r'"code"\s*:\s*"((?:[^"\\]|\\.)*)"',  # Standard JSON string
+                        r'"code"\s*:\s*"""([^"]*(?:\\.[^"]*)*)"""',  # Triple quotes
+                        r'"code"\s*:\s*"([^"]*)"',  # Simple string (may fail with newlines)
+                    ]
+
+                    code_content = None
+                    for pattern in patterns:
+                        match = re.search(pattern, arguments_str, re.DOTALL)
+                        if match:
+                            code_content = match.group(1)
+                            # Unescape common escape sequences
+                            code_content = code_content.replace('\\n', '\n').replace('\\r', '\r').replace('\\t', '\t')
+                            break
+
+                    if code_content:
+                        args = {"code": code_content}
+                        logger.info(f"✅ Extracted code from malformed JSON ({len(code_content)} chars)")
+                    else:
+                        # Last resort: try to extract everything after "code": as raw text
+                        code_match = re.search(r'"code"\s*:\s*(.+)', arguments_str, re.DOTALL)
+                        if code_match:
+                            raw_code = code_match.group(1).strip()
+                            # Remove surrounding quotes if present
+                            if raw_code.startswith('"') and raw_code.endswith('"'):
+                                raw_code = raw_code[1:-1]
+                            # Unescape
+                            raw_code = raw_code.replace('\\n', '\n').replace('\\r', '\r').replace('\\t', '\t')
+                            args = {"code": raw_code}
+                            logger.info(f"✅ Extracted code using fallback method ({len(raw_code)} chars)")
+                        else:
+                            raise ValueError(f"Could not extract code from arguments: {arguments_str[:200]}")
+                else:
+                    # For other tools, try basic JSON fixes
+                    try:
+                        # Try fixing common issues
+                        fixed = arguments_str.replace('\n', '\\n').replace('\r', '\\r')
+                        args = json.loads(fixed)
+                    except:
+                        raise ValueError(f"Could not parse JSON arguments: {arguments_str[:200]}")
 
             # Execute the tool
             logger.info(f"🔧 Activating tool: '{name}'...")
@@ -189,9 +284,86 @@ class ToolCallAgent(ReActAgent):
                 self._current_base64_image = result.base64_image
 
             # Format result for display (standard case)
+            result_str = str(result) if result else ""
+
+            # 对于某些工具，过滤掉中间步骤的输出，只显示最终结果
+            # 这些工具会在内部完成多个步骤，用户不需要看到中间过程
+            if name in ["ppt_auto_generator", "ppt_generator"]:
+                # 提取最终结果，过滤掉中间步骤信息
+                lines = result_str.split('\n')
+                filtered_lines = []
+
+                # 查找最终结果部分（通常包含"完成"、"文件"等关键词）
+                final_result_start = -1
+                for i, line in enumerate(lines):
+                    # 查找最终结果开始的标识
+                    if any(keyword in line for keyword in [
+                        "PPT自动生成完成", "PPT生成完成", "完成！", "已保存",
+                        "文件:", "文件：", "PPT已保存", "saved to"
+                    ]):
+                        final_result_start = i
+                        break
+
+                # 如果找到最终结果，只保留从那里开始的内容
+                if final_result_start >= 0:
+                    filtered_lines = lines[final_result_start:]
+                else:
+                    # 如果没有找到明确的最终结果标识，保留最后几行（通常是最终结果）
+                    filtered_lines = lines[-10:] if len(lines) > 10 else lines
+
+                # 清理空行和中间步骤信息
+                cleaned_lines = []
+                for line in filtered_lines:
+                    # 跳过明显的中间步骤信息
+                    if any(skip in line for skip in [
+                        "Step ", "步骤", "正在", "开始", "规划", "生成中",
+                        "Observed output", "cmd `", "executed"
+                    ]):
+                        # 但如果这行也包含最终结果信息，保留它
+                        if not any(final in line for final in [
+                            "完成", "文件", "保存", "saved"
+                        ]):
+                            continue
+                    cleaned_lines.append(line)
+
+                # 如果清理后还有内容，使用清理后的内容
+                if cleaned_lines:
+                    result_str = '\n'.join(cleaned_lines).strip()
+                else:
+                    # 如果全部被清理掉了，使用原始的最后几行
+                    result_str = '\n'.join(lines[-5:]).strip()
+
+                # 对于这些工具，直接返回最终结果，不添加"Observed output"前缀
+                # 这样可以让输出更简洁，只显示最终结果
+                return result_str if result_str else f"Cmd `{name}` completed with no output"
+
+            # 对于 str_replace_editor，当它在 PPT 生成过程中被调用时，也过滤掉步骤信息
+            # 检查是否在 PPT 生成上下文中（通过检查最近的工具调用）
+            if name == "str_replace_editor":
+                # 移除 "Observed output" 和 "Step" 相关信息
+                lines = result_str.split('\n')
+                cleaned_lines = []
+                for line in lines:
+                    # 跳过包含步骤信息或 Observed output 的行
+                    if any(skip in line for skip in [
+                        "Step ", "Observed output", "cmd `", "executed"
+                    ]):
+                        # 但如果这行包含错误或重要信息，保留它
+                        if not any(important in line for important in [
+                            "Error", "错误", "完成", "成功", "saved", "保存"
+                        ]):
+                            continue
+                    cleaned_lines.append(line)
+
+                if cleaned_lines:
+                    result_str = '\n'.join(cleaned_lines).strip()
+                    # 如果清理后还有内容，直接返回，不添加 "Observed output" 前缀
+                    if result_str and not result_str.startswith("Observed output"):
+                        return result_str
+
             observation = (
-                f"Observed output of cmd `{name}` executed:\n{str(result)}"
-                if result
+                f"Observed output of cmd `{name}` executed:\n{result_str}"
+                if result_str
                 else f"Cmd `{name}` completed with no output"
             )
 

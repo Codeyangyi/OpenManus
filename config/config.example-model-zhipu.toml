@@ -1,0 +1,31 @@
+# Global LLM configuration
+[llm] # 智谱AI (Zhipu AI):
+api_type = 'openai'                                    # 使用 'openai' 类型，因为智谱API兼容OpenAI格式
+model = "glm-4"                                        # 智谱AI模型标识符，可选: glm-4, glm-4-flash, glm-3-turbo 等
+base_url = "https://open.bigmodel.cn/api/paas/v4"     # 智谱AI API端点
+api_key = "YOUR_ZHIPU_API_KEY"                        # 您的智谱AI API密钥
+max_tokens = 8192                                      # 响应中的最大token数
+temperature = 0.0                                      # 控制随机性
+
+# 可选配置：特定模型的配置
+[llm.vision] # 智谱AI 视觉模型:
+api_type = 'openai'
+model = "glm-4v"                                      # 智谱AI视觉模型
+base_url = "https://open.bigmodel.cn/api/paas/v4"     # 智谱AI API端点
+api_key = "YOUR_ZHIPU_API_KEY"                        # 您的智谱AI API密钥
+max_tokens = 8192                                      # 响应中的最大token数
+temperature = 0.0                                      # 控制随机性
+
+
+
+
+
+
+
+
+
+
+
+
+
+
